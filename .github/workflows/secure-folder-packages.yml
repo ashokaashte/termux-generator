@@ -1,0 +1,24 @@
+name: Secure Folder package test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build custom bootstrap and packages
+        run: |
+          ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add nano,curl,git --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui
+      - name: Validate and index packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          bash scripts/secure-folder-repo.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: secure-folder-apt-test
+          path: secure-folder-repo/
+          if-no-files-found: error
