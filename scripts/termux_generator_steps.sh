@@ -98,7 +98,7 @@ patch_bootstraps() {
     fi
 
     apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main
-sed -i 's|https://mirrors.kernel.org/gnu/diffutils/|https://ftp.gnu.org/gnu/diffutils/|g' termux-packages-main/packages/diffutils/build.sh
+find termux-packages-main -type f -name build.sh -exec sed -i 's|https://mirrors.kernel.org/gnu/|https://ftp.gnu.org/gnu/|g' {} +
 	if [[ "$TERMUX_APP__USER_PATH" != "/data/data" ]]; then
 		replace_termux_user_path termux-packages-main "$TERMUX_APP__USER_PATH"
 	fi
