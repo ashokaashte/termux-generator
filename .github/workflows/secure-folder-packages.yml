@@ -1,6 +1,9 @@
 name: Secure Folder package test
 on:
   workflow_dispatch:
+  push:
+    branches: [secure-folder-apt-fix]
+    paths: ['.github/workflows/secure-folder-packages.yml']
 permissions:
   contents: read
 jobs:
