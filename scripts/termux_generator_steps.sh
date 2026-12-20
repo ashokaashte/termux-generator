@@ -98,6 +98,18 @@ patch_bootstraps() {
     fi
 
     apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main
+
+    # Use the preflight-verified source archive when supplied by Secure Folder CI.
+    if [[ -n "${SECURE_PIXMAN_ARCHIVE:-}" ]]; then
+        local pixman_recipe="termux-packages-main/packages/libpixman/build.sh"
+        local pixman_sha="d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c"
+        grep -Fx "TERMUX_PKG_SHA256=$pixman_sha" "$pixman_recipe" || return 1
+        echo "$pixman_sha  $SECURE_PIXMAN_ARCHIVE" | sha256sum -c - || return 1
+        mkdir -p termux-packages-main/.secure-sources
+        cp "$SECURE_PIXMAN_ARCHIVE" termux-packages-main/.secure-sources/pixman-0.46.4.tar.gz
+        sed -i 's|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL="file:///home/builder/termux-packages/.secure-sources/pixman-0.46.4.tar.gz"|' "$pixman_recipe"
+    fi
+
 find termux-packages-main -type f -name build.sh -exec sed -i 's|https://mirrors.kernel.org/gnu/|https://ftp.gnu.org/gnu/|g' {} +
 	if [[ "$TERMUX_APP__USER_PATH" != "/data/data" ]]; then
 		replace_termux_user_path termux-packages-main "$TERMUX_APP__USER_PATH"
