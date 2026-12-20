@@ -20,8 +20,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y apt-utils
           bash scripts/secure-folder-repo.sh
+      - name: Archive APT repository
+        run: tar -czf secure-folder-repo.tar.gz secure-folder-repo/
       - uses: actions/upload-artifact@v4
         with:
           name: secure-folder-apt-test
-          path: secure-folder-repo/
+          path: secure-folder-repo.tar.gz
           if-no-files-found: error
