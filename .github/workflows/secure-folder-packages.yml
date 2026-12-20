@@ -12,6 +12,35 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: pixman-cache
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
+      - name: Preflight Pixman source and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/pixman-0.46.4.tar.gz"
+          sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in https://cairographics.org/releases/pixman-0.46.4.tar.gz https://www.x.org/releases/individual/lib/pixman-0.46.4.tar.gz https://distfiles.macports.org/pixman/pixman-0.46.4.tar.gz https://distfiles.gentoo.org/distfiles/pixman-0.46.4.tar.gz; do
+              rm -f "$archive"
+              if curl -fL --connect-timeout 15 --max-time 90 "$url" -o "$archive" && verify; then
+                break
+              fi
+            done
+          fi
+          verify
+          echo "SECURE_PIXMAN_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        if: steps.pixman-cache.outputs.cache-hit != 'true' && success()
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
       - name: Build custom bootstrap and packages
         run: |
           ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add nano,curl,git --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui
