@@ -1,0 +1,80 @@
+name: Secure Folder native automation retry
+on:
+  workflow_dispatch:
+  push:
+    branches: [secure-xfce-desktop]
+    paths: ['.github/workflows/build-secure-automation.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: pixman-cache
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
+      - name: Preflight Pixman source and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/pixman-0.46.4.tar.gz"
+          sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in https://cairographics.org/releases/pixman-0.46.4.tar.gz https://www.x.org/releases/individual/lib/pixman-0.46.4.tar.gz https://distfiles.macports.org/pixman/pixman-0.46.4.tar.gz https://distfiles.gentoo.org/distfiles/pixman-0.46.4.tar.gz; do
+              rm -f "$archive"
+              if curl -fL --connect-timeout 15 --max-time 90 "$url" -o "$archive" && verify; then
+                break
+              fi
+            done
+          fi
+          verify
+          echo "SECURE_PIXMAN_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        if: steps.pixman-cache.outputs.cache-hit != 'true' && success()
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
+      - name: Pin upstream package source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          line = next(x for x in s.splitlines() if "git clone --depth 1 https://github.com/termux/termux-packages.git" in x)
+          s = s.replace(line, line + "\n        git -C termux-packages-main fetch --depth 1 origin 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f\n        git -C termux-packages-main checkout --detach FETCH_HEAD\n        test \"$(git -C termux-packages-main rev-parse HEAD)\" = 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f")
+          p.write_text(s)
+          PY
+      - name: Build Node.js and npm
+        run: |
+          ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add nano,curl,git,nodejs,npm --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
+      - name: Validate and index packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          rm -f termux-packages-main/output/termux-x11-nightly*.deb
+          bash scripts/secure-folder-repo.sh
+          if grep -Eq '^Package: (termux-api|termux-x11-nightly)$' secure-folder-repo/Packages; then
+            echo "Unexpected API or X11 launcher package"; exit 1
+          fi
+          for pkg in nodejs npm; do
+            grep -Fx "Package: $pkg" secure-folder-repo/Packages
+          done
+          mv secure-folder-repo secure-automation-repo
+      - name: Archive APT repository
+        run: |
+          tar -czf secure-automation-repo.tar.gz secure-automation-repo/
+          sha256sum secure-automation-repo.tar.gz > secure-automation-repo.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: secure-folder-automation
+          path: |
+            secure-automation-repo.tar.gz
+            secure-automation-repo.tar.gz.sha256
+          if-no-files-found: error
