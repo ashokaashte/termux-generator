@@ -51,6 +51,40 @@ jobs:
           s = s.replace(line, line + "\n        git -C termux-packages-main fetch --depth 1 origin 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f\n        git -C termux-packages-main checkout --detach FETCH_HEAD\n        test \"$(git -C termux-packages-main rev-parse HEAD)\" = 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f")
           p.write_text(s)
           PY
+      - name: Preflight Debian dpkg source with verified mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/dpkg_1.22.6.tar.xz"
+          sha=4379123466cf1804f82aaac7fbea7133c58aefa178dfbf7029cdc61a8d220655
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in "https://snapshot.debian.org/file/9d36edfd0205e707bbbe3061a6d7085686cea83d" "https://deb.debian.org/debian/pool/main/d/dpkg/dpkg_1.22.6.tar.xz" "https://snapshot.debian.org/archive/debian/20240315T000000Z/pool/main/d/dpkg/dpkg_1.22.6.tar.xz"; do
+              rm -f "$archive"
+              if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 "$url" -o "$archive" && verify; then
+                break
+              fi
+            done
+          fi
+          verify
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker) == 1
+          s = s.replace(marker, marker + """
+              local dpkg_recipe=termux-packages-main/packages/dpkg/build.sh
+              grep -Fx 'TERMUX_PKG_VERSION="1.22.6"' "$dpkg_recipe"
+              grep -Fx 'TERMUX_PKG_SRCURL="git+https://salsa.debian.org/dpkg-team/dpkg.git"' "$dpkg_recipe"
+              mkdir -p termux-packages-main/.secure-sources
+              cp "$HOME/.cache/secure-folder-sources/dpkg_1.22.6.tar.xz" termux-packages-main/.secure-sources/
+              sed -i '/^TERMUX_PKG_GIT_BRANCH=/d; s|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL="file:///home/builder/termux-packages/.secure-sources/dpkg_1.22.6.tar.xz"\\nTERMUX_PKG_SHA256=4379123466cf1804f82aaac7fbea7133c58aefa178dfbf7029cdc61a8d220655|' "$dpkg_recipe"
+          """)
+          p.write_text(s)
+          PY
       - name: Build tmux and dependencies
         run: |
           ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add nano,curl,git,tmux --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
