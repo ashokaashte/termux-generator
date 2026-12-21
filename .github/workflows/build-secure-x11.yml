@@ -75,7 +75,7 @@ jobs:
           # APK digest because upstream uses a publicly available test signing key.
           digest = os.environ["X11_APK_SHA256"]
           assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
-          extra = """static const char officialDigest[] __attribute__((used)) = "DIGEST";
+          extra = """static const char officialDigest[] __attribute__((used, retain)) = "DIGEST";
           static bool verifyOfficialDigest(int fd) {
               int out[2];
               if (lseek(fd, 0, SEEK_SET) < 0 || pipe2(out, O_CLOEXEC))
@@ -99,7 +99,7 @@ jobs:
               char output[256] = {};
               int status = readChild(pid, out[0], output, sizeof(output));
               close(out[0]);
-              return status != -1 && strncmp(output, officialDigest, 64) == 0 &&
+              return status != -1 && memcmp(output, officialDigest, 64) == 0 &&
                      (output[64] == ' ' || output[64] == '\\t');
           }
 
@@ -129,7 +129,7 @@ jobs:
           readelf -h native/loader | grep -F AArch64
           readelf -d native/loader | grep -F "$TARGET_PREFIX/bin/termux-x11"
           strings native/loader | grep -Fx com.termux.x11
-          strings native/loader | grep -F "$X11_APK_SHA256"
+          python3 -c 'import os, pathlib; assert os.environ["X11_APK_SHA256"].encode() in pathlib.Path("native/loader").read_bytes(), "Pinned digest missing from ELF"'
       - name: Package and validate
         shell: bash
         run: |
