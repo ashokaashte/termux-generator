@@ -31,7 +31,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --install "ndk;$NDK_VERSION"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          if [[ ! -f "$sdk/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" ]]; then
+            mkdir -p "$sdk/ndk"
+            curl --fail --location --retry 3 https://dl.google.com/android/repository/android-ndk-r29-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+            unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+            mv "$RUNNER_TEMP/android-ndk-r29" "$sdk/ndk/$NDK_VERSION"
+          fi
+          export ANDROID_HOME="$sdk"
+          grep -E "^Pkg.Revision[[:space:]]*=[[:space:]]*$NDK_VERSION$" "$sdk/ndk/$NDK_VERSION/source.properties"
           test -f "$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake"
       - name: Patch launcher only
         shell: bash
