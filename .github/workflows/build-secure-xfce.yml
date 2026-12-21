@@ -62,7 +62,10 @@ jobs:
           rm -f termux-packages-main/output/termux-x11-nightly*.deb
           sed -i 's/for pkg in nano curl git;/for pkg in nano curl git dbus gtk3 xfce4 xfwm4 xfce4-panel xfce4-session xfce4-settings xfdesktop thunar xfce4-terminal mousepad;/' scripts/secure-folder-repo.sh
           bash scripts/secure-folder-repo.sh
-          if grep -Eq '^Package: (termux-api|termux-x11-nightly)
+          if grep -Eq '^Package: (termux-api|termux-x11-nightly)$' secure-folder-repo/Packages; then
+            echo "Unexpected API or X11 launcher package"; exit 1
+          fi
+          mv secure-folder-repo secure-xfce-repo
       - name: Archive APT repository
         run: tar -czf secure-xfce-repo.tar.gz secure-xfce-repo/ && sha256sum secure-xfce-repo.tar.gz > secure-xfce-repo.tar.gz.sha256
       - uses: actions/upload-artifact@v4
@@ -71,17 +74,4 @@ jobs:
           path: |
             secure-xfce-repo.tar.gz
             secure-xfce-repo.tar.gz.sha256
-          if-no-files-found: error
- secure-folder-repo/Packages; then
-            echo "Unexpected API or X11 launcher package"; exit 1
-          fi
-          mv secure-folder-repo secure-xfce-repo
-          cd secure-xfce-repo
-          apt-ftparchive release . > Release
-      - name: Archive APT repository
-        run: tar -czf secure-folder-repo.tar.gz secure-folder-repo/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: secure-folder-apt-test
-          path: secure-folder-repo.tar.gz
           if-no-files-found: error
