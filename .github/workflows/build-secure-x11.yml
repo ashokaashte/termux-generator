@@ -1,0 +1,155 @@
+name: Secure Folder X11 launcher (experimental)
+on:
+  workflow_dispatch:
+  push:
+    branches: [secure-x11-launcher]
+    paths:
+      - '.github/workflows/build-secure-x11.yml'
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      X11_REV: 5fb3fe40024fcc083ba0dfafd567c58a56e9736d
+      X11_APK_SHA256: 869da43424b80f064603a970f28a7a72e0a47f07d7dc353f430777dfc6859878
+      NDK_VERSION: 29.0.14206865
+      TARGET_PREFIX: /data/user/150/com.secure.termux/files/usr
+    steps:
+      - name: Fetch pinned upstream source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/termux/termux-x11.git
+          git -C upstream fetch --depth=1 origin "$X11_REV"
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$X11_REV"
+          test -f upstream/lorie-app/testkey_untrusted.jks
+      - name: Install Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "ndk;$NDK_VERSION"
+          test -f "$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake"
+      - name: Patch launcher only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path("upstream/shell-loader/src/main/c/loader.cpp")
+          s = p.read_text()
+          def replace(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          replace(
+              'if (!preload)\n            execl("/system/bin/sh", "sh", "-c", "/system/bin/pm path " APPLICATION_ID, NULL);',
+              'if (!preload) {\n            char command[256];\n            snprintf(command, sizeof(command), "/system/bin/pm path --user %u " APPLICATION_ID, (unsigned)(getuid() / 100000));\n            execl("/system/bin/sh", "sh", "-c", command, NULL);\n        }')
+          # Do not reuse an APK path cached before a profile or installation change.
+          start = s.index("static char *packagePath(void) {")
+          end = s.index("\nstatic bool readAt(", start)
+          s = s[:start] + """static char *packagePath(void) {
+              bool denied = false;
+              char *path = queryPackagePath(false, &denied);
+              if (!path && denied)
+                  path = queryPackagePath(true, &denied);
+              if (path && (strncmp(path, "/data/app/", 10) == 0 || strncmp(path, "/mnt/expand/", 12) == 0))
+                  return path;
+              return NULL;
+          }
+          """ + s[end:]
+          # Preserve upstream certificate comparison and additionally pin the official
+          # APK digest because upstream uses a publicly available test signing key.
+          digest = os.environ["X11_APK_SHA256"]
+          assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
+          extra = """static bool verifyOfficialDigest(int fd) {
+              int out[2];
+              if (lseek(fd, 0, SEEK_SET) < 0 || pipe2(out, O_CLOEXEC))
+                  return false;
+              pid_t pid = fork();
+              if (pid == 0) {
+                  if (dup2(fd, STDIN_FILENO) < 0 || dup2(out[1], STDOUT_FILENO) < 0)
+                      _exit(126);
+                  int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+                  if (null >= 0) dup2(null, STDERR_FILENO);
+                  unsetenv("LD_PRELOAD");
+                  unsetenv("LD_LIBRARY_PATH");
+                  execl("/system/bin/toybox", "toybox", "sha256sum", (char*)NULL);
+                  _exit(126);
+              }
+              close(out[1]);
+              if (pid < 0) {
+                  close(out[0]);
+                  return false;
+              }
+              char output[256] = {};
+              int status = readChild(pid, out[0], output, sizeof(output));
+              close(out[0]);
+              return status != -1 && strncmp(output, "DIGEST", 64) == 0 &&
+                     (output[64] == ' ' || output[64] == '\\t');
+          }
+
+          """.replace("DIGEST", digest)
+          replace("static bool openLibrary(char **apk, void **library) {", extra + "static bool openLibrary(char **apk, void **library) {")
+          replace("bool verified = fd != -1 && verify(fd);",
+                  "bool verified = fd != -1 && verify(fd) && verifyOfficialDigest(fd);")
+          prefix = os.environ["TARGET_PREFIX"]
+          replace("int main(int argc, char **argv) {",
+                  'int main(int argc, char **argv) {\n    if (!getenv("TMPDIR")) setenv("TMPDIR", "' + prefix + '/tmp", 1);\n    if (!getenv("XKB_CONFIG_ROOT")) setenv("XKB_CONFIG_ROOT", "' + prefix + '/share/xkeyboard-config-2", 1);')
+          p.write_text(s)
+          PY
+          git -C upstream diff --check
+          git -C upstream diff > launcher.patch
+      - name: Compile arm64 launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S upstream/shell-loader/src/main/c -B native -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release -DANDROID_STL=none \
+            -DAPPLICATION_ID=com.termux.x11 \
+            -DKEYSTORE="$PWD/upstream/lorie-app/testkey_untrusted.jks" \
+            -DCOMMIT="$X11_REV" -DTERMUX_PREFIX="$TARGET_PREFIX"
+          cmake --build native --parallel 2
+          readelf -h native/loader | grep -F AArch64
+          readelf -d native/loader | grep -F "$TARGET_PREFIX/bin/termux-x11"
+          strings native/loader | grep -Fx com.termux.x11
+          strings native/loader | grep -F "$X11_APK_SHA256"
+      - name: Package and validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "stage$TARGET_PREFIX/bin" stage/DEBIAN out
+          install -m 755 native/loader "stage$TARGET_PREFIX/bin/termux-x11"
+          ln -s termux-x11 "stage$TARGET_PREFIX/bin/termux-x11-preference"
+          cat > stage/DEBIAN/control <<'EOF'
+          Package: termux-x11-nightly
+          Version: 1.03.01-0+secure1
+          Architecture: aarch64
+          Maintainer: Secure Folder experimental build
+          Depends: xkeyboard-config
+          Homepage: https://github.com/termux/termux-x11
+          Description: Secure Folder launcher for the pinned standard Termux:X11 APK
+          EOF
+          deb=out/termux-x11-nightly_1.03.01-0+secure1_aarch64.deb
+          dpkg-deb --root-owner-group --build stage "$deb"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+          test "$(dpkg-deb -f "$deb" Architecture)" = aarch64
+          dpkg-deb -x "$deb" check
+          cmp native/loader "check$TARGET_PREFIX/bin/termux-x11"
+          test "$(readlink "check$TARGET_PREFIX/bin/termux-x11-preference")" = termux-x11
+          cp launcher.patch out/
+          printf 'Upstream commit: %s\nRequired official APK SHA256: %s\nPrefix: %s\n' "$X11_REV" "$X11_APK_SHA256" "$TARGET_PREFIX" > out/BUILD-INFO.txt
+          (cd out && sha256sum *.deb launcher.patch BUILD-INFO.txt > SHA256SUMS)
+      - name: Upload launcher and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: secure-folder-x11-launcher
+          path: out/
+          if-no-files-found: error
