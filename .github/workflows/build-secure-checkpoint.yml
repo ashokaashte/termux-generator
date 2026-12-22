@@ -203,12 +203,16 @@ jobs:
           fi
           if compgen -G 'checkpoint/*.deb' >/dev/null; then
             (cd checkpoint && sha256sum *.deb > SHA256SUMS)
+            tar -czf checkpoint.tar.gz checkpoint/
+            sha256sum checkpoint.tar.gz > checkpoint.tar.gz.sha256
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: secure-folder-${{ matrix.target }}-checkpoint
-          path: checkpoint/
+          path: |
+            checkpoint.tar.gz
+            checkpoint.tar.gz.sha256
           if-no-files-found: warn
       - name: Validate and index packages
         env:
