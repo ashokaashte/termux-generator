@@ -1,0 +1,238 @@
+name: Secure Folder checkpointed package builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [secure-xfce-desktop]
+    paths: ['.github/workflows/build-secure-checkpoint.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ffmpeg
+            packages: ffmpeg
+          - target: xfce-desktop
+            packages: dbus,gtk3,xfce4,xfwm4,xfce4-panel,xfce4-session,xfce4-settings,xfdesktop,thunar,xfce4-terminal,mousepad
+          - target: browser
+            packages: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: pixman-cache
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
+      - name: Preflight Pixman source and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/pixman-0.46.4.tar.gz"
+          sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in https://cairographics.org/releases/pixman-0.46.4.tar.gz https://www.x.org/releases/individual/lib/pixman-0.46.4.tar.gz https://distfiles.macports.org/pixman/pixman-0.46.4.tar.gz https://distfiles.gentoo.org/distfiles/pixman-0.46.4.tar.gz; do
+              rm -f "$archive"
+              if curl -fL --connect-timeout 15 --max-time 90 "$url" -o "$archive" && verify; then
+                break
+              fi
+            done
+          fi
+          verify
+          echo "SECURE_PIXMAN_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        if: steps.pixman-cache.outputs.cache-hit != 'true' && success()
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
+      - name: Pin upstream package source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          line = next(x for x in s.splitlines() if "git clone --depth 1 https://github.com/termux/termux-packages.git" in x)
+          s = s.replace(line, line + "\n        git -C termux-packages-main fetch --depth 1 origin 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f\n        git -C termux-packages-main checkout --detach FETCH_HEAD\n        test \"$(git -C termux-packages-main rev-parse HEAD)\" = 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f")
+          p.write_text(s)
+          PY
+      - name: Preflight Debian dpkg source with verified mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/dpkg_1.22.6.tar.xz"
+          sha=4379123466cf1804f82aaac7fbea7133c58aefa178dfbf7029cdc61a8d220655
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in "https://snapshot.debian.org/file/9d36edfd0205e707bbbe3061a6d7085686cea83d" "https://deb.debian.org/debian/pool/main/d/dpkg/dpkg_1.22.6.tar.xz" "https://snapshot.debian.org/archive/debian/20240315T000000Z/pool/main/d/dpkg/dpkg_1.22.6.tar.xz"; do
+              rm -f "$archive"
+              if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 "$url" -o "$archive" && verify; then
+                break
+              fi
+            done
+          fi
+          verify
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker) == 1
+          s = s.replace(marker, marker + """
+              local dpkg_recipe=termux-packages-main/packages/dpkg/build.sh
+              grep -Fx 'TERMUX_PKG_VERSION="1.22.6"' "$dpkg_recipe"
+              grep -Fx 'TERMUX_PKG_SRCURL="git+https://salsa.debian.org/dpkg-team/dpkg.git"' "$dpkg_recipe"
+              mkdir -p termux-packages-main/.secure-sources
+              cp "$HOME/.cache/secure-folder-sources/dpkg_1.22.6.tar.xz" termux-packages-main/.secure-sources/
+              sed -i '/^TERMUX_PKG_GIT_BRANCH=/d; s|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL="file:///home/builder/termux-packages/.secure-sources/dpkg_1.22.6.tar.xz"\\nTERMUX_PKG_SHA256=4379123466cf1804f82aaac7fbea7133c58aefa178dfbf7029cdc61a8d220655|' "$dpkg_recipe"
+          """)
+          p.write_text(s)
+          PY
+      - name: Verify dependency mirrors and patch pinned recipes
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          fetch_verified() {
+            local archive="$1" sha="$2"; shift 2
+            local url
+            for url in "$@"; do
+              echo "Trying $url"
+              if curl -fL --retry 2 --retry-all-errors --connect-timeout 15 --max-time 90 "$url" -o "$archive.tmp" && echo "$sha  $archive.tmp" | sha256sum -c -; then
+                mv "$archive.tmp" "$archive"
+                return 0
+              fi
+              rm -f "$archive.tmp"
+            done
+            echo "No checksum-matching mirror for $archive" >&2
+            return 1
+          }
+          fetch_verified "$dir/util-macros-1.20.2.tar.xz" 9ac269eba24f672d7d7b3574e4be5f333d13f04a7712303b1821b2a51ac82e8e https://www.x.org/releases/individual/util/util-macros-1.20.2.tar.xz https://distfiles.macports.org/xorg-util-macros/util-macros-1.20.2.tar.xz https://xorg.freedesktop.org/releases/individual/util/util-macros-1.20.2.tar.xz
+          if [[ "$TARGET" == ffmpeg || "$TARGET" == browser ]]; then
+            fetch_verified "$dir/libssh-0.12.2.tar.xz" 49560f677d96e3706a904ac2de1116e25f3680937d51e5c92198fcba4a1c1e9f https://www.libssh.org/files/0.12/libssh-0.12.2.tar.xz https://libssh.org/files/0.12/libssh-0.12.2.tar.xz https://distfiles.macports.org/libssh/libssh-0.12.2.tar.xz https://deb.debian.org/debian/pool/main/libs/libssh/libssh_0.12.2.orig.tar.xz
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker) == 1
+          s = s.replace(marker, marker + """
+              local dep archive sha recipe
+              mkdir -p termux-packages-main/.secure-sources
+              for dep in xorg-util-macros libssh; do
+                case "$dep" in
+                  xorg-util-macros) archive=util-macros-1.20.2.tar.xz; sha=9ac269eba24f672d7d7b3574e4be5f333d13f04a7712303b1821b2a51ac82e8e ;;
+                  libssh) archive=libssh-0.12.2.tar.xz; sha=49560f677d96e3706a904ac2de1116e25f3680937d51e5c92198fcba4a1c1e9f ;;
+                esac
+                if [[ ! -f "$HOME/.cache/secure-folder-sources/$archive" ]]; then
+                  continue
+                fi
+                recipe="termux-packages-main/packages/$dep/build.sh"
+                grep -Fx "TERMUX_PKG_SHA256=$sha" "$recipe" || return 1
+                echo "$sha  $HOME/.cache/secure-folder-sources/$archive" | sha256sum -c - || return 1
+                cp "$HOME/.cache/secure-folder-sources/$archive" termux-packages-main/.secure-sources/
+                sed -i "s|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL=\\"file:///home/builder/termux-packages/.secure-sources/$archive\\"|" "$recipe"
+              done
+          """)
+          p.write_text(s)
+          PY
+          bash -n scripts/termux_generator_steps.sh
+      - name: Chromium Zix mirror
+        if: matrix.target == 'browser'
+        run: |
+          set -euo pipefail
+          archive="$HOME/.cache/secure-folder-sources/zix-0.6.2.tar.xz"
+          mkdir -p "$(dirname "$archive")"
+          sha=4bc771abf4fcf399ea969a1da6b375f0117784f8fd0e2db356a859f635f616a7
+          for url in https://deb.debian.org/debian/pool/main/z/zix/zix_0.6.2.orig.tar.xz https://distfiles.macports.org/zix/zix-0.6.2.tar.xz https://download.drobilla.net/zix-0.6.2.tar.xz; do
+            if curl -fL --retry 2 --connect-timeout 20 --max-time 120 "$url" -o "$archive" && echo "$sha  $archive" | sha256sum -c -; then break; fi
+          done
+          echo "$sha  $archive" | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/termux_generator_steps.sh")
+          s=p.read_text()
+          marker='    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker)==1
+          s=s.replace(marker,marker+"""
+              local recipe=termux-packages-main/packages/libzix/build.sh
+              grep -Fx TERMUX_PKG_SHA256=4bc771abf4fcf399ea969a1da6b375f0117784f8fd0e2db356a859f635f616a7 "$recipe" || return 1
+              mkdir -p termux-packages-main/.secure-sources
+              cp "$HOME/.cache/secure-folder-sources/zix-0.6.2.tar.xz" termux-packages-main/.secure-sources/
+              sed -i 's|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL="file:///home/builder/termux-packages/.secure-sources/zix-0.6.2.tar.xz"|' "$recipe"
+          """)
+          p.write_text(s)
+          PY
+      - name: Build packages with checkpoint deadline
+        id: compile
+        env:
+          TARGET_PACKAGES: ${{ matrix.packages }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    scripts/run-docker.sh "scripts/$bootstrap_script" $bootstrap_script_args'
+          assert s.count(marker) == 1
+          s = s.replace(marker, """
+              scripts/run-docker.sh ./build-package.sh -a aarch64 nano curl git ${ADDITIONAL_PACKAGES//,/ }
+              exit 0
+          """)
+          p.write_text(s)
+          PY
+          bash -n scripts/termux_generator_steps.sh
+          timeout --signal=TERM --kill-after=30s 290m ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add "$TARGET_PACKAGES" --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
+      - name: Preserve compiled packages even on failure
+        if: always()
+        run: |
+          mkdir -p checkpoint
+          if test -d termux-packages-main/output; then
+            find termux-packages-main/output -maxdepth 1 -name '*.deb' ! -name 'termux-x11-nightly*' ! -name 'termux-api_*' -exec cp -t checkpoint {} +
+          fi
+          if compgen -G 'checkpoint/*.deb' >/dev/null; then
+            (cd checkpoint && sha256sum *.deb > SHA256SUMS)
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: secure-folder-${{ matrix.target }}-checkpoint
+          path: checkpoint/
+          if-no-files-found: warn
+      - name: Validate and index packages
+        env:
+          TARGET_PACKAGES: ${{ matrix.packages }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          rm -f termux-packages-main/output/termux-x11-nightly*.deb
+          bash scripts/secure-folder-repo.sh
+          if grep -Eq '^Package: (termux-api|termux-x11-nightly)$' secure-folder-repo/Packages; then
+            echo "Unexpected API or X11 launcher package"; exit 1
+          fi
+          for pkg in ${TARGET_PACKAGES//,/ }; do
+            grep -Fx "Package: $pkg" secure-folder-repo/Packages
+          done
+          mv secure-folder-repo secure-${{ matrix.target }}-repo
+      - name: Archive APT repository
+        run: |
+          tar -czf secure-${{ matrix.target }}-repo.tar.gz secure-${{ matrix.target }}-repo/
+          sha256sum secure-${{ matrix.target }}-repo.tar.gz > secure-${{ matrix.target }}-repo.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: secure-folder-${{ matrix.target }}
+          path: |
+            secure-${{ matrix.target }}-repo.tar.gz
+            secure-${{ matrix.target }}-repo.tar.gz.sha256
+          if-no-files-found: error
