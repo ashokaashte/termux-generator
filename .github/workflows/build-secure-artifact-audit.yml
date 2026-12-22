@@ -1,0 +1,48 @@
+name: Secure Folder artifact audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [secure-xfce-desktop]
+    paths: ['.github/workflows/build-secure-artifact-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download and verify successful artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          for entry in 51023046410:secure-folder-mpv 51023046410:secure-folder-mesa 50973132503:secure-folder-llvm 50973132503:secure-folder-audio; do
+            run=${entry%%:*}
+            name=${entry#*:}
+            mkdir -p "audit/$name"
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "audit/$name"
+            (cd "audit/$name"; sha256sum -c *.sha256; tar -xzf *.tar.gz; rm -f *.tar.gz)
+          done
+      - name: Inspect packages and validate archive paths
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          prefix=data/user/150/com.secure.termux/files/usr
+          for dir in audit/*; do
+            name=${dir##*/}
+            while IFS= read -r -d '' deb; do
+              dpkg-deb -f "$deb" Package Version Architecture Depends | tr '\n' '\t'
+              printf '\n'
+              dpkg-deb --fsys-tarfile "$deb" | tar -tf - | awk -v p="$prefix" '{sub(/^\.\//,"");sub(/\/$/,"");if($0==""||$0=="."||$0==p||index($0,p "/")==1||index(p,$0 "/")==1)next; print "Unexpected path: " $0 > "/dev/stderr";bad=1} END{exit bad}' >&2
+            done < <(find "$dir" -name '*.deb' -print0) > "reports/$name.tsv"
+          done
+          grep -E '^Package: ffmpeg[[:space:]]' reports/*.tsv || true
+          cat reports/*.tsv | cut -f1-3 | sort -u > reports/all-packages.tsv
+          cat reports/all-packages.tsv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: secure-folder-package-inventory
+          path: reports/
+          if-no-files-found: error
