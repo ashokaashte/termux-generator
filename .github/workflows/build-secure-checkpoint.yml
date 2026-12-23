@@ -13,12 +13,30 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
+      max-parallel: 7
       matrix:
         include:
-          - target: xfce-desktop
-            packages: dbus,gtk3,xfce4,xfwm4,xfce4-panel,xfce4-session,xfce4-settings,xfdesktop,thunar,xfce4-terminal,mousepad
+          - target: xfce-core
+            packages: dbus,gtk3
+            checkpoint: xfce-desktop
+          - target: xfce-window
+            packages: xfwm4,xfce4-panel
+            checkpoint: xfce-desktop
+          - target: xfce-session
+            packages: xfce4-session,xfce4-settings,xfdesktop
+            checkpoint: xfce-desktop
+          - target: xfce-apps
+            packages: thunar,xfce4-terminal,mousepad
+            checkpoint: xfce-desktop
+          - target: xfce-keyboard
+            packages: xkeyboard-config
+            checkpoint: xfce-desktop
+          - target: browser-mime
+            packages: shared-mime-info
+            checkpoint: browser
           - target: browser
             packages: chromium
+            checkpoint: browser
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -97,7 +115,7 @@ jobs:
       - name: Verify dependency mirrors and patch pinned recipes
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
+          TARGET: ${{ matrix.checkpoint }}
         run: |
           set -euo pipefail
           dir="$HOME/.cache/secure-folder-sources"
@@ -148,7 +166,7 @@ jobs:
           PY
           bash -n scripts/termux_generator_steps.sh
       - name: Chromium Zix mirror
-        if: matrix.target == 'browser'
+        if: matrix.checkpoint == 'browser'
         run: |
           set -euo pipefail
           archive="$HOME/.cache/secure-folder-sources/zix-0.6.2.tar.xz"
@@ -177,7 +195,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: 51114826717
-          name: secure-folder-${{ matrix.target }}-checkpoint
+          name: secure-folder-${{ matrix.checkpoint }}-checkpoint
           path: resume
       - name: Verify checkpoint and prepare source mirrors
         env:
