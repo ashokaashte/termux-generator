@@ -13,12 +13,9 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: 4
       matrix:
         include:
-          - target: xfce-core
-            packages: dbus,gtk3
-            checkpoint: xfce-desktop
           - target: xfce-window
             packages: xfwm4,xfce4-panel
             checkpoint: xfce-desktop
@@ -28,12 +25,6 @@ jobs:
           - target: xfce-apps
             packages: thunar,xfce4-terminal,mousepad
             checkpoint: xfce-desktop
-          - target: xfce-keyboard
-            packages: xkeyboard-config
-            checkpoint: xfce-desktop
-          - target: browser-mime
-            packages: shared-mime-info
-            checkpoint: browser
           - target: browser
             packages: chromium
             checkpoint: browser
@@ -191,50 +182,47 @@ jobs:
           """)
           p.write_text(s)
           PY
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: secure-gradle-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: |
+            secure-gradle-${{ matrix.target }}-
+            secure-gradle-
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51114826717
-          name: secure-folder-${{ matrix.checkpoint }}-checkpoint
-          path: resume
-      - name: Verify checkpoint and prepare source mirrors
-        env:
-          TARGET: ${{ matrix.target }}
+          run-id: 51315268880
+          pattern: secure-folder-*-checkpoint
+          path: saved-checkpoints
+      - name: Verify and merge all seven checkpoint archives
+        shell: bash
         run: |
           set -euo pipefail
-          (cd resume && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("scripts/termux_generator_steps.sh")
-          s=p.read_text()
-          marker='    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
-          assert s.count(marker)==1
-          s=s.replace(marker,marker+"""
-              local dep archive sha recipe url
-              mkdir -p termux-packages-main/.secure-sources
-              for dep in xkeyboard-config shared-mime-info; do
-                recipe=$(find termux-packages-main -path "*/$dep/build.sh" -print -quit)
-                test -n "$recipe" || return 1
-                case "$dep" in
-                  xkeyboard-config) archive=xkeyboard-config-xkeyboard-config-2.49.tar.gz; sha=deda99f75a41532db85661cac01793c9b48b5e68a78ecd259fe8b3a7d8fddd61; urls="https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/archive/xkeyboard-config-2.49/$archive https://distfiles.macports.org/xkeyboard-config/$archive https://distfiles.gentoo.org/distfiles/$archive" ;;
-                  shared-mime-info) archive=shared-mime-info-2.5.1.tar.gz; sha=ea248ea157b7fa0165f4fe282c84919fa84c3f175553642f229c8f1ab7539128; urls="https://gitlab.freedesktop.org/xdg/shared-mime-info/-/archive/2.5.1/$archive https://distfiles.macports.org/shared-mime-info/$archive https://distfiles.gentoo.org/distfiles/$archive" ;;
-                esac
-                grep -F "$sha" "$recipe" || return 1
-                local dest="termux-packages-main/.secure-sources/$archive"
-                for url in $urls; do
-                  if curl -fL --retry 2 --connect-timeout 15 --max-time 120 "$url" -o "$dest" && echo "$sha  $dest" | sha256sum -c -; then break; fi
-                  rm -f "$dest"
-                done
-                if test -f "$dest"; then
-                  sed -i "s|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL=\\"file:///home/builder/termux-packages/.secure-sources/$archive\\"|" "$recipe"
-                else
-                  echo "No pinned checksum match for $dep; retaining original verification"
+          mkdir -p resume/checkpoint
+          for target in xfce-core xfce-keyboard browser-mime browser xfce-window xfce-apps xfce-session; do
+            dir="saved-checkpoints/secure-folder-$target-checkpoint"
+            (cd "$dir" && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+            for deb in "$dir"/checkpoint/*.deb; do
+              name=$(basename "$deb")
+              case "$name" in termux-x11-nightly*|termux-api_*) continue;; esac
+              case "$(dpkg-deb -f "$deb" Architecture)" in aarch64|all) ;; *) continue;; esac
+              if [[ -f "resume/checkpoint/$name" ]]; then
+                if ! cmp -s "$deb" "resume/checkpoint/$name"; then
+                  echo "Duplicate $name differs; retaining first verified archive (successful jobs preferred)"
                 fi
-              done
-          """)
-          p.write_text(s)
-          PY
-          bash -n scripts/termux_generator_steps.sh
+              else
+                cp "$deb" "resume/checkpoint/$name"
+              fi
+            done
+          done
+          for pkg in shared-mime-info xkeyboard-config libllvm libclc; do
+            compgen -G "resume/checkpoint/${pkg}_*.deb" >/dev/null || { echo "Missing saved dependency $pkg"; exit 1; }
+          done
+          echo "Merged $(find resume/checkpoint -name '*.deb' | wc -l) packages"
+          bash -n scripts/secure-checkpoint-reuse.sh
       - name: Build packages with checkpoint deadline
         id: compile
         env:
@@ -250,6 +238,64 @@ jobs:
           s = s.replace(marker, """
               mkdir -p output
               cp ../resume/checkpoint/*.deb output/
+              ln -s output .secure-checkpoints
+              cp ../scripts/secure-checkpoint-reuse.sh .secure-checkpoint-reuse.sh
+              grep -Eq '^[[:space:]]*termux_step_create_timestamp_file
+              exit 0
+          """)
+          p.write_text(s)
+          PY
+          bash -n scripts/termux_generator_steps.sh
+          timeout --signal=TERM --kill-after=30s 290m ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add "$TARGET_PACKAGES" --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
+      - name: Preserve compiled packages even on failure
+        if: always()
+        run: |
+          mkdir -p checkpoint
+          if test -d termux-packages-main/output; then
+            find termux-packages-main/output -maxdepth 1 -name '*.deb' ! -name 'termux-x11-nightly*' ! -name 'termux-api_*' -exec cp -t checkpoint {} +
+          fi
+          if compgen -G 'checkpoint/*.deb' >/dev/null; then
+            (cd checkpoint && sha256sum *.deb > SHA256SUMS)
+            tar -czf checkpoint.tar.gz checkpoint/
+            sha256sum checkpoint.tar.gz > checkpoint.tar.gz.sha256
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: secure-folder-${{ matrix.target }}-checkpoint
+          path: |
+            checkpoint.tar.gz
+            checkpoint.tar.gz.sha256
+          if-no-files-found: warn
+      - name: Validate and index packages
+        env:
+          TARGET_PACKAGES: ${{ matrix.packages }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          rm -f termux-packages-main/output/termux-x11-nightly*.deb
+          bash scripts/secure-folder-repo.sh
+          if grep -Eq '^Package: (termux-api|termux-x11-nightly)$' secure-folder-repo/Packages; then
+            echo "Unexpected API or X11 launcher package"; exit 1
+          fi
+          for pkg in ${TARGET_PACKAGES//,/ }; do
+            grep -Fx "Package: $pkg" secure-folder-repo/Packages
+          done
+          mv secure-folder-repo secure-${{ matrix.target }}-repo
+      - name: Archive APT repository
+        run: |
+          tar -czf secure-${{ matrix.target }}-repo.tar.gz secure-${{ matrix.target }}-repo/
+          sha256sum secure-${{ matrix.target }}-repo.tar.gz > secure-${{ matrix.target }}-repo.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: secure-folder-${{ matrix.target }}
+          path: |
+            secure-${{ matrix.target }}-repo.tar.gz
+            secure-${{ matrix.target }}-repo.tar.gz.sha256
+          if-no-files-found: error
+ build-package.sh || return 1
+              sed -i '/^[[:space:]]*termux_step_create_timestamp_file$/i source "$TERMUX_SCRIPTDIR/.secure-checkpoint-reuse.sh"; secure_restore_checkpoint || :' build-package.sh
+              bash -n build-package.sh
               scripts/run-docker.sh ./build-package.sh -a aarch64 nano curl git ${ADDITIONAL_PACKAGES//,/ }
               exit 0
           """)
