@@ -1,0 +1,5 @@
+--- a/src/util/u_math.h
++++ b/src/util/u_math.h
+@@ -930,1 +930,1 @@
+-      x = 1.0f - 0.5f*FLT_EPSILON;
++      x = 1.0f - 0.5f*__FLT_EPSILON__;
