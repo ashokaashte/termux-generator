@@ -235,74 +235,21 @@ jobs:
           s = p.read_text()
           marker = '    scripts/run-docker.sh "scripts/$bootstrap_script" $bootstrap_script_args'
           assert s.count(marker) == 1
-          s = s.replace(marker, """
+          replacement = """
               mkdir -p output
               cp ../resume/checkpoint/*.deb output/
               ln -s output .secure-checkpoints
               cp ../scripts/secure-checkpoint-reuse.sh .secure-checkpoint-reuse.sh
-              grep -Eq '^[[:space:]]*termux_step_create_timestamp_file
-              exit 0
-          """)
-          p.write_text(s)
-          PY
-          bash -n scripts/termux_generator_steps.sh
-          timeout --signal=TERM --kill-after=30s 290m ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add "$TARGET_PACKAGES" --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
-      - name: Preserve compiled packages even on failure
-        if: always()
-        run: |
-          mkdir -p checkpoint
-          if test -d termux-packages-main/output; then
-            find termux-packages-main/output -maxdepth 1 -name '*.deb' ! -name 'termux-x11-nightly*' ! -name 'termux-api_*' -exec cp -t checkpoint {} +
-          fi
-          if compgen -G 'checkpoint/*.deb' >/dev/null; then
-            (cd checkpoint && sha256sum *.deb > SHA256SUMS)
-            tar -czf checkpoint.tar.gz checkpoint/
-            sha256sum checkpoint.tar.gz > checkpoint.tar.gz.sha256
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: secure-folder-${{ matrix.target }}-checkpoint
-          path: |
-            checkpoint.tar.gz
-            checkpoint.tar.gz.sha256
-          if-no-files-found: warn
-      - name: Validate and index packages
-        env:
-          TARGET_PACKAGES: ${{ matrix.packages }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y apt-utils
-          rm -f termux-packages-main/output/termux-x11-nightly*.deb
-          bash scripts/secure-folder-repo.sh
-          if grep -Eq '^Package: (termux-api|termux-x11-nightly)$' secure-folder-repo/Packages; then
-            echo "Unexpected API or X11 launcher package"; exit 1
-          fi
-          for pkg in ${TARGET_PACKAGES//,/ }; do
-            grep -Fx "Package: $pkg" secure-folder-repo/Packages
-          done
-          mv secure-folder-repo secure-${{ matrix.target }}-repo
-      - name: Archive APT repository
-        run: |
-          tar -czf secure-${{ matrix.target }}-repo.tar.gz secure-${{ matrix.target }}-repo/
-          sha256sum secure-${{ matrix.target }}-repo.tar.gz > secure-${{ matrix.target }}-repo.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: secure-folder-${{ matrix.target }}
-          path: |
-            secure-${{ matrix.target }}-repo.tar.gz
-            secure-${{ matrix.target }}-repo.tar.gz.sha256
-          if-no-files-found: error
- build-package.sh || return 1
+              grep -Eq '^[[:space:]]*termux_step_create_timestamp_file$' build-package.sh || return 1
               sed -i '/^[[:space:]]*termux_step_create_timestamp_file$/i source "$TERMUX_SCRIPTDIR/.secure-checkpoint-reuse.sh"; secure_restore_checkpoint || :' build-package.sh
               bash -n build-package.sh
               scripts/run-docker.sh ./build-package.sh -a aarch64 nano curl git ${ADDITIONAL_PACKAGES//,/ }
               exit 0
-          """)
-          p.write_text(s)
+          """
+          p.write_text(s.replace(marker, replacement))
           PY
           bash -n scripts/termux_generator_steps.sh
-          timeout --signal=TERM --kill-after=30s 290m ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add "$TARGET_PACKAGES" --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
+          timeout --signal=TERM --kill-after=30s 310m ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add "$TARGET_PACKAGES" --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
       - name: Preserve compiled packages even on failure
         if: always()
         run: |
