@@ -185,8 +185,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51387657347
-          name: secure-folder-browser-checkpoint
+          run-id: 51425489119
+          name: secure-folder-mesa-checkpoint
           path: resume
       - name: Verify latest merged checkpoint
         run: |
@@ -226,6 +226,10 @@ jobs:
               cp "$HOME/.cache/secure-folder-sources/mesa-26.3.2.tar.xz" termux-packages-main/.secure-sources/
               sed -i 's|https://archive.mesa3d.org/mesa-.*tar.xz|file:///home/builder/termux-packages/.secure-sources/mesa-26.3.2.tar.xz|' "$mesa_recipe"
               cp scripts/secure-mesa-float.patch termux-packages-main/packages/mesa/9999-secure-mesa-float.patch
+              # Bindgen must see libc++ wrappers before the Termux C headers.
+              grep -F 'export BINDGEN_EXTRA_CLANG_ARGS="--sysroot ${TERMUX_STANDALONE_TOOLCHAIN}/sysroot"' "$mesa_recipe" || return 1
+              sed -i 's|export BINDGEN_EXTRA_CLANG_ARGS="--sysroot ${TERMUX_STANDALONE_TOOLCHAIN}/sysroot"|export BINDGEN_EXTRA_CLANG_ARGS="--sysroot ${TERMUX_STANDALONE_TOOLCHAIN}/sysroot -I${TERMUX_STANDALONE_TOOLCHAIN}/sysroot/usr/include/c++/v1"|' "$mesa_recipe"
+              grep -F 'sysroot/usr/include/c++/v1"' "$mesa_recipe" || return 1
               bash -n "$mesa_recipe" || return 1
           """
           p.write_text(s.replace(marker, marker + extra))
