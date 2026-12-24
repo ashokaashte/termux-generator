@@ -17,10 +17,10 @@ jobs:
       matrix:
         include:
           - target: xfce-independent
-            packages: xfconf,libxfce4util,libxfce4ui,garcon
+            packages: xfconf,libxfce4util,garcon
             checkpoint: browser
           - target: chromium-independent
-            packages: cups,krb5,libevdev,libxkbcommon,libminizip,libnss,pipewire,pulseaudio,libffi-static
+            packages: cups,krb5,libevdev,libxkbcommon,libminizip,libnss,pipewire,pulseaudio,libffi
             checkpoint: browser
     steps:
       - uses: actions/checkout@v4
@@ -188,18 +188,74 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51425489119
+          run-id: 51530208092
           name: secure-folder-mesa-checkpoint
           path: resume
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51531902027
+          name: secure-folder-xfce-independent-checkpoint
+          path: resume-xfce
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51531902027
+          name: secure-folder-chromium-independent-checkpoint
+          path: resume-chromium
       - name: Verify latest merged checkpoint
         run: |
           set -euo pipefail
           (cd resume && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+          for dir in resume-xfce resume-chromium; do
+            (cd "$dir" && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+            for pkg in "$dir"/checkpoint/*.deb; do
+              dest="resume/checkpoint/$(basename "$pkg")"
+              if [[ ! -e "$dest" ]]; then cp "$pkg" "$dest"; fi
+            done
+          done
           for pkg in shared-mime-info xkeyboard-config libllvm libclc; do
             compgen -G "resume/checkpoint/${pkg}_*.deb" >/dev/null || { echo "Missing saved dependency $pkg"; exit 1; }
           done
           echo "Verified $(find resume/checkpoint -name '*.deb' | wc -l) packages"
           bash -n scripts/secure-checkpoint-reuse.sh
+      - name: Preflight Mesa source and apply narrow compiler workaround
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/mesa-26.3.2.tar.xz"
+          sha=a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in https://archive.mesa3d.org/mesa-26.3.2.tar.xz https://mesa.freedesktop.org/archive/mesa-26.3.2.tar.xz https://distfiles.macports.org/mesa/mesa-26.3.2.tar.xz https://distfiles.gentoo.org/distfiles/mesa-26.3.2.tar.xz; do
+              rm -f "$archive"
+              if curl -fL --retry 2 --retry-all-errors --connect-timeout 30 --max-time 180 "$url" -o "$archive" && verify; then break; fi
+            done
+          fi
+          verify
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker) == 1
+          extra = """
+              local mesa_recipe=termux-packages-main/packages/mesa/build.sh
+              grep -Fx 'TERMUX_PKG_VERSION="26.3.2"' "$mesa_recipe" || return 1
+              mkdir -p termux-packages-main/.secure-sources
+              cp "$HOME/.cache/secure-folder-sources/mesa-26.3.2.tar.xz" termux-packages-main/.secure-sources/
+              sed -i 's|https://archive.mesa3d.org/mesa-.*tar.xz|file:///home/builder/termux-packages/.secure-sources/mesa-26.3.2.tar.xz|' "$mesa_recipe"
+              cp scripts/secure-mesa-float.patch termux-packages-main/packages/mesa/9999-secure-mesa-float.patch
+              grep -Fx -- '-Dgallium-rusticl=true' "$mesa_recipe" || return 1
+              sed -i 's/-Dgallium-rusticl=true/-Dgallium-rusticl=false/; /ln -sf libRusticlOpenCL.so /d' "$mesa_recipe"
+              grep -Fx -- '-Dgallium-rusticl=false' "$mesa_recipe" || return 1
+              bash -n "$mesa_recipe" || return 1
+          """
+          p.write_text(s.replace(marker, marker + extra))
+          PY
+          bash -n scripts/termux_generator_steps.sh
       - name: Build packages with checkpoint deadline
         id: compile
         env:
