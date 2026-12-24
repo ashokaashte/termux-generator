@@ -185,13 +185,32 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51425489119
+          run-id: 51530208092
           name: secure-folder-mesa-checkpoint
           path: resume
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51531902027
+          name: secure-folder-xfce-independent-checkpoint
+          path: resume-xfce
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51531902027
+          name: secure-folder-chromium-independent-checkpoint
+          path: resume-chromium
       - name: Verify latest merged checkpoint
         run: |
           set -euo pipefail
           (cd resume && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+          for dir in resume-xfce resume-chromium; do
+            (cd "$dir" && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+            for pkg in "$dir"/checkpoint/*.deb; do
+              dest="resume/checkpoint/$(basename "$pkg")"
+              if [[ ! -e "$dest" ]]; then cp "$pkg" "$dest"; fi
+            done
+          done
           for pkg in shared-mime-info xkeyboard-config libllvm libclc; do
             compgen -G "resume/checkpoint/${pkg}_*.deb" >/dev/null || { echo "Missing saved dependency $pkg"; exit 1; }
           done
@@ -226,10 +245,9 @@ jobs:
               cp "$HOME/.cache/secure-folder-sources/mesa-26.3.2.tar.xz" termux-packages-main/.secure-sources/
               sed -i 's|https://archive.mesa3d.org/mesa-.*tar.xz|file:///home/builder/termux-packages/.secure-sources/mesa-26.3.2.tar.xz|' "$mesa_recipe"
               cp scripts/secure-mesa-float.patch termux-packages-main/packages/mesa/9999-secure-mesa-float.patch
-              # Bindgen must see libc++ wrappers before the Termux C headers.
-              grep -F 'export BINDGEN_EXTRA_CLANG_ARGS="--sysroot ${TERMUX_STANDALONE_TOOLCHAIN}/sysroot"' "$mesa_recipe" || return 1
-              sed -i 's|export BINDGEN_EXTRA_CLANG_ARGS="--sysroot ${TERMUX_STANDALONE_TOOLCHAIN}/sysroot"|export BINDGEN_EXTRA_CLANG_ARGS="--sysroot ${TERMUX_STANDALONE_TOOLCHAIN}/sysroot -I${TERMUX_STANDALONE_TOOLCHAIN}/sysroot/usr/include/c++/v1"|' "$mesa_recipe"
-              grep -F 'sysroot/usr/include/c++/v1"' "$mesa_recipe" || return 1
+              grep -Fx -- '-Dgallium-rusticl=true' "$mesa_recipe" || return 1
+              sed -i 's/-Dgallium-rusticl=true/-Dgallium-rusticl=false/; /ln -sf libRusticlOpenCL.so /d' "$mesa_recipe"
+              grep -Fx -- '-Dgallium-rusticl=false' "$mesa_recipe" || return 1
               bash -n "$mesa_recipe" || return 1
           """
           p.write_text(s.replace(marker, marker + extra))
