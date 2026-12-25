@@ -1,0 +1,60 @@
+name: Chromium preventive checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [secure-xfce-desktop]
+    paths: ['.github/workflows/secure-chromium-preflight.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capacity and host tools
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          { df -h; free -h; nproc; docker info; } | tee audit/capacity.txt
+          for t in git curl python3 docker gcc g++ make tar xz sha256sum; do command -v "$t"; done
+      - name: Audit pinned recipes
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/termux/termux-packages.git
+          git -C upstream fetch --depth 1 origin 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f
+          git -C upstream checkout --detach FETCH_HEAD
+          for pkg in chromium chromium-host-tools; do
+            recipe="upstream/x11-packages/$pkg/build.sh"
+            bash -n "$recipe"
+            cp "$recipe" "audit/$pkg-build.sh"
+            grep -nE 'TERMUX_PKG_(VERSION|SRCURL|SHA256|DEPENDS|BUILD_DEPENDS)|ninja|gn gen|sysroot|ccache|sccache' "$recipe" > "audit/$pkg-stages.txt"
+          done
+          for pkg in xfce4-session xfce4-panel xfdesktop xfwm4 xfce4-settings thunar xfce4-terminal; do
+            test -f "upstream/x11-packages/$pkg/build.sh"
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51572782264
+          name: secure-folder-mesa-checkpoint
+          path: resume
+      - name: Verify Mesa checkpoint
+        run: |
+          set -euo pipefail
+          (cd resume && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+          bash -n scripts/secure-checkpoint-reuse.sh
+          for f in resume/checkpoint/mesa*.deb; do
+            dpkg-deb -f "$f" Package Version Architecture
+            dpkg-deb --fsys-tarfile "$f" | tar -tf - > "audit/$(basename "$f").paths"
+            if grep -E '^\./data/data/com\.termux/' "audit/$(basename "$f").paths"; then exit 1; fi
+          done
+          test -n "$(find resume/checkpoint -name 'mesa_*.deb' -print -quit)"
+          grep -F 'libllvm|libclc|mesa)' scripts/secure-checkpoint-reuse.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chromium-preflight-report
+          path: audit/
