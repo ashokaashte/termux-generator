@@ -16,11 +16,11 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - target: xfce-independent
-            packages: xfconf,libxfce4util,garcon
+          - target: xfce-desktop
+            packages: xfce4-session,xfce4-panel,xfdesktop,xfwm4,xfce4-settings,thunar,xfce4-terminal
             checkpoint: browser
-          - target: chromium-independent
-            packages: cups,krb5,libevdev,libxkbcommon,libminizip,libnss,pipewire,pulseaudio,libffi
+          - target: chromium-host-tools
+            packages: chromium-host-tools
             checkpoint: browser
     steps:
       - uses: actions/checkout@v4
@@ -188,19 +188,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51530208092
+          run-id: 51572782264
           name: secure-folder-mesa-checkpoint
           path: resume
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51531902027
+          run-id: 51572874271
           name: secure-folder-xfce-independent-checkpoint
           path: resume-xfce
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51531902027
+          run-id: 51572874271
           name: secure-folder-chromium-independent-checkpoint
           path: resume-chromium
       - name: Verify latest merged checkpoint
