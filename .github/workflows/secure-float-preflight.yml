@@ -262,7 +262,7 @@ jobs:
           p.write_text(s.replace(marker, marker + extra))
           PY
           bash -n scripts/termux_generator_steps.sh
-      - name: Run isolated Android compiler probe
+      - name: Run isolated Android compiler probe (verified gtk4 dependency)
         run: |
           set -euo pipefail
           python3 - <<'PY'
