@@ -9,7 +9,7 @@ secure_restore_checkpoint() {
     # Host-tool packages must build their native tools. LLVM and libclc are
     # exceptions for these target-only consumers: Mesa builds its own host tools.
     if [[ "$TERMUX_PKG_HOSTBUILD" == true ]]; then
-        case "$TERMUX_PKG_NAME" in libllvm|libclc) ;; *) return 1;; esac
+        case "$TERMUX_PKG_NAME" in libllvm|libclc|mesa) ;; *) return 1;; esac
     fi
     local n a f sub p="$TERMUX_PREFIX"
     local -a names=("$TERMUX_PKG_NAME") files=()
