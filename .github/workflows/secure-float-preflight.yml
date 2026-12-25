@@ -1,0 +1,288 @@
+name: Secure Folder compiler header preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [secure-xfce-desktop]
+    paths: ['.github/workflows/secure-float-preflight.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - target: float-preflight
+            packages: secure-float-probe
+            checkpoint: browser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: pixman-cache
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
+      - name: Preflight Pixman source and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/pixman-0.46.4.tar.gz"
+          sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in https://cairographics.org/releases/pixman-0.46.4.tar.gz https://www.x.org/releases/individual/lib/pixman-0.46.4.tar.gz https://distfiles.macports.org/pixman/pixman-0.46.4.tar.gz https://distfiles.gentoo.org/distfiles/pixman-0.46.4.tar.gz; do
+              rm -f "$archive"
+              if curl -fL --connect-timeout 15 --max-time 90 "$url" -o "$archive" && verify; then
+                break
+              fi
+            done
+          fi
+          verify
+          echo "SECURE_PIXMAN_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        if: steps.pixman-cache.outputs.cache-hit != 'true' && success()
+        with:
+          path: ~/.cache/secure-folder-sources
+          key: secure-folder-pixman-0.46.4-d09c44eb
+      - name: Pin upstream package source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          line = next(x for x in s.splitlines() if "git clone --depth 1 https://github.com/termux/termux-packages.git" in x)
+          s = s.replace(line, line + "\n        git -C termux-packages-main fetch --depth 1 origin 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f\n        git -C termux-packages-main checkout --detach FETCH_HEAD\n        test \"$(git -C termux-packages-main rev-parse HEAD)\" = 0d78be02bdf0cbbec68f896ef646bc49c5d6f78f")
+          p.write_text(s)
+          PY
+      - name: Preflight Debian dpkg source with verified mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/dpkg_1.22.6.tar.xz"
+          sha=4379123466cf1804f82aaac7fbea7133c58aefa178dfbf7029cdc61a8d220655
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in "https://snapshot.debian.org/file/9d36edfd0205e707bbbe3061a6d7085686cea83d" "https://deb.debian.org/debian/pool/main/d/dpkg/dpkg_1.22.6.tar.xz" "https://snapshot.debian.org/archive/debian/20240315T000000Z/pool/main/d/dpkg/dpkg_1.22.6.tar.xz"; do
+              rm -f "$archive"
+              if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 "$url" -o "$archive" && verify; then
+                break
+              fi
+            done
+          fi
+          verify
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker) == 1
+          s = s.replace(marker, marker + """
+              local dpkg_recipe=termux-packages-main/packages/dpkg/build.sh
+              grep -Fx 'TERMUX_PKG_VERSION="1.22.6"' "$dpkg_recipe"
+              grep -Fx 'TERMUX_PKG_SRCURL="git+https://salsa.debian.org/dpkg-team/dpkg.git"' "$dpkg_recipe"
+              mkdir -p termux-packages-main/.secure-sources
+              cp "$HOME/.cache/secure-folder-sources/dpkg_1.22.6.tar.xz" termux-packages-main/.secure-sources/
+              sed -i '/^TERMUX_PKG_GIT_BRANCH=/d; s|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL="file:///home/builder/termux-packages/.secure-sources/dpkg_1.22.6.tar.xz"\\nTERMUX_PKG_SHA256=4379123466cf1804f82aaac7fbea7133c58aefa178dfbf7029cdc61a8d220655|' "$dpkg_recipe"
+          """)
+          p.write_text(s)
+          PY
+      - name: Verify dependency mirrors and patch pinned recipes
+        shell: bash
+        env:
+          TARGET: ${{ matrix.checkpoint }}
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          fetch_verified() {
+            local archive="$1" sha="$2"; shift 2
+            local url
+            for url in "$@"; do
+              echo "Trying $url"
+              if curl -fL --retry 2 --retry-all-errors --connect-timeout 15 --max-time 90 "$url" -o "$archive.tmp" && echo "$sha  $archive.tmp" | sha256sum -c -; then
+                mv "$archive.tmp" "$archive"
+                return 0
+              fi
+              rm -f "$archive.tmp"
+            done
+            echo "No checksum-matching mirror for $archive" >&2
+            return 1
+          }
+          fetch_verified "$dir/util-macros-1.20.2.tar.xz" 9ac269eba24f672d7d7b3574e4be5f333d13f04a7712303b1821b2a51ac82e8e https://www.x.org/releases/individual/util/util-macros-1.20.2.tar.xz https://distfiles.macports.org/xorg-util-macros/util-macros-1.20.2.tar.xz https://xorg.freedesktop.org/releases/individual/util/util-macros-1.20.2.tar.xz
+          if [[ "$TARGET" == ffmpeg || "$TARGET" == browser ]]; then
+            fetch_verified "$dir/libssh-0.12.2.tar.xz" 49560f677d96e3706a904ac2de1116e25f3680937d51e5c92198fcba4a1c1e9f https://www.libssh.org/files/0.12/libssh-0.12.2.tar.xz https://libssh.org/files/0.12/libssh-0.12.2.tar.xz https://distfiles.macports.org/libssh/libssh-0.12.2.tar.xz https://deb.debian.org/debian/pool/main/libs/libssh/libssh_0.12.2.orig.tar.xz
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker) == 1
+          s = s.replace(marker, marker + """
+              local dep archive sha recipe
+              mkdir -p termux-packages-main/.secure-sources
+              for dep in xorg-util-macros libssh; do
+                case "$dep" in
+                  xorg-util-macros) archive=util-macros-1.20.2.tar.xz; sha=9ac269eba24f672d7d7b3574e4be5f333d13f04a7712303b1821b2a51ac82e8e ;;
+                  libssh) archive=libssh-0.12.2.tar.xz; sha=49560f677d96e3706a904ac2de1116e25f3680937d51e5c92198fcba4a1c1e9f ;;
+                esac
+                if [[ ! -f "$HOME/.cache/secure-folder-sources/$archive" ]]; then
+                  continue
+                fi
+                recipe="termux-packages-main/packages/$dep/build.sh"
+                grep -Fx "TERMUX_PKG_SHA256=$sha" "$recipe" || return 1
+                echo "$sha  $HOME/.cache/secure-folder-sources/$archive" | sha256sum -c - || return 1
+                cp "$HOME/.cache/secure-folder-sources/$archive" termux-packages-main/.secure-sources/
+                sed -i "s|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL=\\"file:///home/builder/termux-packages/.secure-sources/$archive\\"|" "$recipe"
+              done
+          """)
+          p.write_text(s)
+          PY
+          bash -n scripts/termux_generator_steps.sh
+      - name: Chromium Zix mirror
+        if: matrix.checkpoint == 'browser'
+        run: |
+          set -euo pipefail
+          archive="$HOME/.cache/secure-folder-sources/zix-0.6.2.tar.xz"
+          mkdir -p "$(dirname "$archive")"
+          sha=4bc771abf4fcf399ea969a1da6b375f0117784f8fd0e2db356a859f635f616a7
+          for url in https://deb.debian.org/debian/pool/main/z/zix/zix_0.6.2.orig.tar.xz https://distfiles.macports.org/zix/zix-0.6.2.tar.xz https://download.drobilla.net/zix-0.6.2.tar.xz; do
+            if curl -fL --retry 2 --connect-timeout 20 --max-time 120 "$url" -o "$archive" && echo "$sha  $archive" | sha256sum -c -; then break; fi
+          done
+          echo "$sha  $archive" | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/termux_generator_steps.sh")
+          s=p.read_text()
+          marker='    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker)==1
+          s=s.replace(marker,marker+"""
+              local recipe=termux-packages-main/packages/libzix/build.sh
+              grep -Fx TERMUX_PKG_SHA256=4bc771abf4fcf399ea969a1da6b375f0117784f8fd0e2db356a859f635f616a7 "$recipe" || return 1
+              mkdir -p termux-packages-main/.secure-sources
+              cp "$HOME/.cache/secure-folder-sources/zix-0.6.2.tar.xz" termux-packages-main/.secure-sources/
+              sed -i 's|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL="file:///home/builder/termux-packages/.secure-sources/zix-0.6.2.tar.xz"|' "$recipe"
+          """)
+          p.write_text(s)
+          PY
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: secure-gradle-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: |
+            secure-gradle-${{ matrix.target }}-
+            secure-gradle-
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51572782264
+          name: secure-folder-mesa-checkpoint
+          path: resume
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51778635027
+          name: secure-folder-xfce-desktop-checkpoint
+          path: resume-xfce
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51778635027
+          name: secure-folder-chromium-host-tools-checkpoint
+          path: resume-chromium
+      - name: Verify latest merged checkpoint
+        run: |
+          set -euo pipefail
+          (cd resume && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+          for dir in resume-xfce resume-chromium; do
+            (cd "$dir" && sha256sum -c checkpoint.tar.gz.sha256 && tar -xzf checkpoint.tar.gz && cd checkpoint && sha256sum -c SHA256SUMS)
+            for pkg in "$dir"/checkpoint/*.deb; do
+              dest="resume/checkpoint/$(basename "$pkg")"
+              if [[ ! -e "$dest" ]]; then cp "$pkg" "$dest"; fi
+            done
+          done
+          for pkg in shared-mime-info xkeyboard-config libllvm libclc; do
+            compgen -G "resume/checkpoint/${pkg}_*.deb" >/dev/null || { echo "Missing saved dependency $pkg"; exit 1; }
+          done
+          echo "Verified $(find resume/checkpoint -name '*.deb' | wc -l) packages"
+          bash -n scripts/secure-checkpoint-reuse.sh
+      - name: Preflight Mesa source and apply narrow compiler workaround
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/secure-folder-sources"
+          mkdir -p "$dir"
+          archive="$dir/mesa-26.3.2.tar.xz"
+          sha=a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d
+          verify() { echo "$sha  $archive" | sha256sum -c -; }
+          if ! verify; then
+            for url in https://archive.mesa3d.org/mesa-26.3.2.tar.xz https://mesa.freedesktop.org/archive/mesa-26.3.2.tar.xz https://distfiles.macports.org/mesa/mesa-26.3.2.tar.xz https://distfiles.gentoo.org/distfiles/mesa-26.3.2.tar.xz; do
+              rm -f "$archive"
+              if curl -fL --retry 2 --retry-all-errors --connect-timeout 30 --max-time 180 "$url" -o "$archive" && verify; then break; fi
+            done
+          fi
+          verify
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    apply_patches "$TERMUX_APP_TYPE-patches/bootstrap-patches" termux-packages-main'
+          assert s.count(marker) == 1
+          extra = """
+              local mesa_recipe=termux-packages-main/packages/mesa/build.sh
+              grep -Fx 'TERMUX_PKG_VERSION="26.3.2"' "$mesa_recipe" || return 1
+              mkdir -p termux-packages-main/.secure-sources
+              cp "$HOME/.cache/secure-folder-sources/mesa-26.3.2.tar.xz" termux-packages-main/.secure-sources/
+              sed -i 's|https://archive.mesa3d.org/mesa-.*tar.xz|file:///home/builder/termux-packages/.secure-sources/mesa-26.3.2.tar.xz|' "$mesa_recipe"
+              cp scripts/secure-mesa-float.patch termux-packages-main/packages/mesa/9999-secure-mesa-float.patch
+              grep -Fx -- '-Dgallium-rusticl=true' "$mesa_recipe" || return 1
+              sed -i 's/-Dgallium-rusticl=true/-Dgallium-rusticl=false/; /ln -sf libRusticlOpenCL.so /d' "$mesa_recipe"
+              grep -Fx -- '-Dgallium-rusticl=false' "$mesa_recipe" || return 1
+              bash -n "$mesa_recipe" || return 1
+              local xt=termux-packages-main/packages/libxt/build.sh
+              sed -i 's/export CFLAGS_FOR_BUILD=" "/export CFLAGS_FOR_BUILD=" "; export CPPFLAGS_FOR_BUILD=" "; export CC_FOR_BUILD="env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH gcc"/' "$xt"
+              bash -n "$xt" || return 1
+              local cr
+              for cr in chromium chromium-host-tools; do
+                local recipe=termux-packages-main/x11-packages/$cr/build.sh
+                sed -i '/^termux_step_pre_configure() {/a\\                sed -i "s/DBL_MANT_DIG/__DBL_MANT_DIG__/g" "$TERMUX_PKG_SRCDIR/third_party/icu/source/common/putil.cpp" || return 1' "$recipe"
+                bash -n "$recipe" || return 1
+              done
+          """
+          p.write_text(s.replace(marker, marker + extra))
+          PY
+          bash -n scripts/termux_generator_steps.sh
+      - name: Run isolated Android compiler probe
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/termux_generator_steps.sh")
+          s = p.read_text()
+          marker = '    scripts/run-docker.sh "scripts/$bootstrap_script" $bootstrap_script_args'
+          assert s.count(marker) == 1
+          replacement = r"""
+              mkdir -p output packages/secure-float-probe
+              cp ../resume/checkpoint/*.deb output/
+              ln -s output .secure-checkpoints
+              cp ../scripts/secure-checkpoint-reuse.sh .secure-checkpoint-reuse.sh
+              cp ../scripts/secure-float-probe.sh packages/secure-float-probe/build.sh
+              sed -i '/^[[:space:]]*termux_step_create_timestamp_file$/i source "$TERMUX_SCRIPTDIR/.secure-checkpoint-reuse.sh"; secure_restore_checkpoint || :' build-package.sh
+              bash -n build-package.sh || return 1
+              scripts/run-docker.sh ./build-package.sh -a aarch64 secure-float-probe
+              exit $?
+          """
+          p.write_text(s.replace(marker, replacement))
+          PY
+          bash -n scripts/termux_generator_steps.sh
+          timeout 35m ./build-termux.sh --name com.secure.termux --user-path /data/user/150 --type f-droid --architectures aarch64 --add nano --disable-terminal --disable-tasker --disable-float --disable-widget --disable-api --disable-boot --disable-styling --disable-gui --disable-x11
