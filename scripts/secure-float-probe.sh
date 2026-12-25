@@ -3,7 +3,7 @@ TERMUX_PKG_DESCRIPTION="Isolated Android compiler header probe"
 TERMUX_PKG_LICENSE=MIT
 TERMUX_PKG_MAINTAINER="@termux"
 TERMUX_PKG_VERSION=1
-TERMUX_PKG_DEPENDS="libc++,graphene,libgtk-4"
+TERMUX_PKG_DEPENDS="libc++,gtk4"
 termux_step_get_source() { mkdir -p "$TERMUX_PKG_SRCDIR"; }
 termux_step_make() {
     set -e
