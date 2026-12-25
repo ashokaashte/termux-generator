@@ -194,14 +194,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51572874271
-          name: secure-folder-xfce-independent-checkpoint
+          run-id: 51760033230
+          name: secure-folder-xfce-desktop-checkpoint
           path: resume-xfce
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51572874271
-          name: secure-folder-chromium-independent-checkpoint
+          run-id: 51760033230
+          name: secure-folder-chromium-host-tools-checkpoint
           path: resume-chromium
       - name: Verify latest merged checkpoint
         run: |
@@ -252,6 +252,15 @@ jobs:
               sed -i 's/-Dgallium-rusticl=true/-Dgallium-rusticl=false/; /ln -sf libRusticlOpenCL.so /d' "$mesa_recipe"
               grep -Fx -- '-Dgallium-rusticl=false' "$mesa_recipe" || return 1
               bash -n "$mesa_recipe" || return 1
+              local xt=termux-packages-main/packages/libxt/build.sh
+              sed -i 's/export CFLAGS_FOR_BUILD=" "/export CFLAGS_FOR_BUILD=" "; export CPPFLAGS_FOR_BUILD=" "; export CC_FOR_BUILD="env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH gcc"/' "$xt"
+              bash -n "$xt" || return 1
+              local cr
+              for cr in chromium chromium-host-tools; do
+                local recipe=termux-packages-main/x11-packages/$cr/build.sh
+                sed -i '/^termux_step_pre_configure() {/a\\                sed -i "s/DBL_MANT_DIG/__DBL_MANT_DIG__/g" "$TERMUX_PKG_SRCDIR/third_party/icu/source/common/putil.cpp" || return 1' "$recipe"
+                bash -n "$recipe" || return 1
+              done
           """
           p.write_text(s.replace(marker, marker + extra))
           PY
