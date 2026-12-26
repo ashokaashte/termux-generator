@@ -1,0 +1,57 @@
+name: Native Blender Performance
+on:
+  push:
+    branches: [native-blender-performance]
+    paths: ['.github/workflows/native-blender-performance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 350
+    env:
+      ARCH: aarch64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: termux-user-repository/tur
+          ref: 8c6933768faba12aba1b3089a5507178cfde027e
+          fetch-depth: 1000
+          persist-credentials: false
+      - name: Prepare upstream build environment
+        run: ./setup-environment.sh
+      - name: Apply conservative performance flags
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("tur-on-device/blender5/build.sh")
+          s = p.read_text()
+          assert 'TERMUX_PKG_VERSION="5.2.2"' in s
+          needle = 'termux_step_pre_configure() {'
+          assert s.count(needle) == 1
+          s = s.replace(needle, needle + '\n\tCFLAGS+=" -O3 -march=armv9-a+sve2+dotprod+fp16"\n\tCXXFLAGS+=" -O3 -march=armv9-a+sve2+dotprod+fp16"\n\tTERMUX_PKG_EXTRA_CONFIGURE_ARGS+=" -DCMAKE_C_FLAGS_RELEASE=-O3 -DCMAKE_CXX_FLAGS_RELEASE=-O3"')
+          s = s.replace('export GIT_SSL_NO_VERIFY=1', '# Keep TLS verification enabled')
+          p.write_text(s)
+          PY
+      - name: Prepare Android container
+        run: |
+          ./common-files/build-termux-docker.sh true
+          ./scripts/free-space.sh
+          ./common-files/build-termux-docker.sh login ./scripts/setup-termux.sh
+      - name: Build Blender
+        run: |
+          sudo chown -R 1000:1000 "$(pwd)"
+          ./common-files/build-termux-docker.sh login ./build-package.sh -I blender5
+      - name: Collect candidate package
+        run: |
+          mkdir -p candidate
+          find output -name 'blender5_*_aarch64.deb' -exec cp {} candidate/ \;
+          cd candidate
+          sha256sum *.deb > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-blender-performance-candidate
+          path: candidate/
+          if-no-files-found: error
+          compression-level: 0
