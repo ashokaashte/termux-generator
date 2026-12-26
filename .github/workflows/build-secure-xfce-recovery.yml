@@ -1,6 +1,11 @@
 name: Secure Folder XFCE recovery
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      build_chromium:
+        type: boolean
+        default: false
   push:
     branches: [secure-xfce-desktop]
     paths: ['.github/workflows/build-secure-xfce-recovery.yml']
@@ -16,9 +21,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - target: xfce-desktop
-            packages: xfce4-session,xfce4-panel,xfdesktop,xfwm4,xfce4-settings,thunar,xfce4-terminal
-            checkpoint: browser
+          - target: ${{ inputs.build_chromium && 'browser' || 'xfce-desktop' }}
+            packages: ${{ inputs.build_chromium && 'chromium' || 'xfce4-session,xfce4-panel,xfdesktop,xfwm4,xfce4-settings,thunar,xfce4-terminal' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -148,7 +152,6 @@ jobs:
           PY
           bash -n scripts/termux_generator_steps.sh
       - name: Chromium Zix mirror
-        if: matrix.checkpoint == 'browser'
         run: |
           set -euo pipefail
           archive="$HOME/.cache/secure-folder-sources/zix-0.6.2.tar.xz"
@@ -191,13 +194,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51778635027
+          run-id: 51789043505
           name: secure-folder-xfce-desktop-checkpoint
           path: resume-xfce
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51760033230
+          run-id: 51778635027
           name: secure-folder-chromium-host-tools-checkpoint
           path: resume-chromium
       - name: Verify latest merged checkpoint
@@ -252,6 +255,12 @@ jobs:
               local xt=termux-packages-main/packages/libxt/build.sh
               sed -i 's/export CFLAGS_FOR_BUILD=" "/export CFLAGS_FOR_BUILD=" "; export CPPFLAGS_FOR_BUILD=" "; export CC_FOR_BUILD="env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH gcc"/' "$xt"
               bash -n "$xt" || return 1
+
+              local vte=termux-packages-main/x11-packages/libvte/build.sh
+              [[ "$(grep -Fxc 'termux_step_pre_configure() {' "$vte")" == 1 ]] || return 1
+              # Use Clang's resource header for VTE's C++ files, including the generated GTK4 bindings.
+              sed -i '/^termux_step_pre_configure() {$/a\\                local clang_resource_dir\\n                clang_resource_dir="$("$CXX" -print-resource-dir)" || return 1\\n                test -f "$clang_resource_dir/include/float.h" || return 1\\n                CXXFLAGS+=" -include $clang_resource_dir/include/float.h"' "$vte" || return 1
+              bash -n "$vte" || return 1
               local cr
               for cr in chromium chromium-host-tools; do
                 local recipe=termux-packages-main/x11-packages/$cr/build.sh
