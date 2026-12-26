@@ -195,7 +195,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51868522029
+          run-id: 51906109195
           name: secure-folder-browser-checkpoint
           path: resume-chromium
       - name: Verify latest merged checkpoint
@@ -260,7 +260,7 @@ jobs:
               for cr in chromium chromium-host-tools; do
                 local recipe=termux-packages-main/x11-packages/$cr/build.sh
                 [[ "$(grep -Fxc 'termux_step_post_get_source() {' "$recipe")" == 1 ]] || return 1
-                sed -i '/^termux_step_post_get_source() {$/a\\                local icu_float="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/putil.cpp"\\n                test -f "$icu_float" || return 1\\n                grep -w DBL_MANT_DIG "$icu_float" || return 1\\n                sed -i "s/\\\\<DBL_MANT_DIG\\\\>/__DBL_MANT_DIG__/g" "$icu_float" || return 1\\n                grep -w __DBL_MANT_DIG__ "$icu_float" || return 1\\n                if grep -w DBL_MANT_DIG "$icu_float"; then return 1; fi\\n                echo "SECURE ICU FLOAT PATCH VERIFIED"' "$recipe" || return 1
+                sed -i '/^termux_step_post_get_source() {$/a\\                local icu_float="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/putil.cpp"\\n                test -f "$icu_float" || return 1\\n                grep -w DBL_MANT_DIG "$icu_float" || return 1\\n                sed -i "s/\\\\<DBL_MANT_DIG\\\\>/__DBL_MANT_DIG__/g" "$icu_float" || return 1\\n                grep -w __DBL_MANT_DIG__ "$icu_float" || return 1\\n                if grep -w DBL_MANT_DIG "$icu_float"; then return 1; fi\\n                local icu_currency="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/ucurr.cpp"\n                test -f "$icu_currency" || return 1\n                grep -w DBL_MAX "$icu_currency" || return 1\n                sed -i "s/\\<DBL_MAX\\>/__DBL_MAX__/g" "$icu_currency" || return 1\n                grep -w __DBL_MAX__ "$icu_currency" || return 1\n                if grep -w DBL_MAX "$icu_currency"; then return 1; fi\n                echo "SECURE ICU FLOAT PATCH VERIFIED"' "$recipe" || return 1
                 grep -F 'SECURE ICU FLOAT PATCH VERIFIED' "$recipe" || return 1
                 bash -n "$recipe" || return 1
               done
