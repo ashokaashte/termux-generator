@@ -31,7 +31,7 @@ jobs:
           needle = 'termux_step_pre_configure() {'
           assert s.count(needle) == 1
           s = s.replace(needle, needle + '\n\tCFLAGS+=" -O3 -march=armv9-a+sve2+dotprod+fp16"\n\tCXXFLAGS+=" -O3 -march=armv9-a+sve2+dotprod+fp16"\n\tTERMUX_PKG_EXTRA_CONFIGURE_ARGS+=" -DCMAKE_C_FLAGS_RELEASE=-O3 -DCMAKE_CXX_FLAGS_RELEASE=-O3"')
-          s = s.replace('export GIT_SSL_NO_VERIFY=1', '# Keep TLS verification enabled')
+          s = s.replace('export GIT_SSL_NO_VERIFY=1', 'export SSL_CERT_FILE="$TERMUX_PREFIX/etc/tls/cert.pem"\nexport GIT_SSL_CAINFO="$SSL_CERT_FILE"')
           p.write_text(s)
           PY
       - name: Prepare Android container
