@@ -45,6 +45,7 @@ jobs:
           ./common-files/build-termux-docker.sh login ./build-package.sh -I blender5
       - name: Collect candidate package
         run: |
+          sudo chown -R "$(id -u):$(id -g)" "$(pwd)"
           mkdir -p candidate
           find output -name 'blender5_*_aarch64.deb' -exec cp {} candidate/ \;
           cd candidate
