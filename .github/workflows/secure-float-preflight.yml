@@ -197,8 +197,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51778635027
-          name: secure-folder-chromium-host-tools-checkpoint
+          run-id: 52111935119
+          name: secure-folder-browser-checkpoint
           path: resume-chromium
       - name: Verify latest merged checkpoint
         run: |
@@ -277,6 +277,8 @@ jobs:
               ln -s output .secure-checkpoints
               cp ../scripts/secure-checkpoint-reuse.sh .secure-checkpoint-reuse.sh
               cp ../scripts/secure-float-probe.sh packages/secure-float-probe/build.sh
+              sed -i 's/-std=c++17/-std=c++23/g; s/static_assert(DBL_MANT_DIG == __DBL_MANT_DIG__);/static_assert(DBL_MANT_DIG == __DBL_MANT_DIG__);\\nstatic_assert(DBL_MAX == __DBL_MAX__);/g' packages/secure-float-probe/build.sh
+              bash -n packages/secure-float-probe/build.sh || return 1
               sed -i '/^[[:space:]]*termux_step_create_timestamp_file$/i source "$TERMUX_SCRIPTDIR/.secure-checkpoint-reuse.sh"; secure_restore_checkpoint || :' build-package.sh
               bash -n build-package.sh || return 1
               scripts/run-docker.sh ./build-package.sh -a aarch64 secure-float-probe
