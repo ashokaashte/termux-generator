@@ -191,13 +191,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51778635027
+          run-id: 51868522024
           name: secure-folder-xfce-desktop-checkpoint
           path: resume-xfce
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52111935119
+          run-id: 52308001841
           name: secure-folder-browser-checkpoint
           path: resume-chromium
       - name: Verify latest merged checkpoint
@@ -278,6 +278,7 @@ jobs:
               cp ../scripts/secure-checkpoint-reuse.sh .secure-checkpoint-reuse.sh
               cp ../scripts/secure-float-probe.sh packages/secure-float-probe/build.sh
               sed -i 's/-std=c++17/-std=c++23/g; s/static_assert(DBL_MANT_DIG == __DBL_MANT_DIG__);/static_assert(DBL_MANT_DIG == __DBL_MANT_DIG__);\\nstatic_assert(DBL_MAX == __DBL_MAX__);/g' packages/secure-float-probe/build.sh
+              sed -i '/echo SECURE_FLOAT_PREFLIGHT_PASS/i\    printf "%s\\n" "#define U_DATE_MAX __DBL_MAX__" "#define U_DATE_MIN -U_DATE_MAX" "static_assert(U_DATE_MAX > 1e300);" "static_assert(U_DATE_MIN < -1e300);" > icu-macro.cc\n    "$CXX" $CPPFLAGS -std=c++23 -fsyntax-only icu-macro.cc || return 1\n    echo SECURE_ICU_MACRO_PREFLIGHT_PASS' packages/secure-float-probe/build.sh
               bash -n packages/secure-float-probe/build.sh || return 1
               sed -i '/^[[:space:]]*termux_step_create_timestamp_file$/i source "$TERMUX_SCRIPTDIR/.secure-checkpoint-reuse.sh"; secure_restore_checkpoint || :' build-package.sh
               bash -n build-package.sh || return 1
