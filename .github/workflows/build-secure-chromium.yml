@@ -195,7 +195,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52111935119
+          run-id: 52308001841
           name: secure-folder-browser-checkpoint
           path: resume-chromium
       - name: Verify latest merged checkpoint
@@ -260,11 +260,9 @@ jobs:
               for cr in chromium chromium-host-tools; do
                 local recipe=termux-packages-main/x11-packages/$cr/build.sh
                 [[ "$(grep -Fxc 'termux_step_post_get_source() {' "$recipe")" == 1 ]] || return 1
-                sed -i '/^termux_step_post_get_source() {$/a\\                local icu_float="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/putil.cpp"\\n                test -f "$icu_float" || return 1\\n                grep -w DBL_MANT_DIG "$icu_float" || return 1\\n                sed -i "s/\\\\<DBL_MANT_DIG\\\\>/__DBL_MANT_DIG__/g" "$icu_float" || return 1\\n                grep -w __DBL_MANT_DIG__ "$icu_float" || return 1\\n                if grep -w DBL_MANT_DIG "$icu_float"; then return 1; fi\\n                if [[ -f "$TERMUX_PKG_SRCDIR/third_party/icu/source/common/ucurr.cpp" ]]; then\\n                  local icu_currency="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/ucurr.cpp"\\n                  if grep -w DBL_MAX "$icu_currency"; then\\n                    sed -i "s/\\\\<DBL_MAX\\\\>/__DBL_MAX__/g" "$icu_currency" || return 1\\n                    grep -w __DBL_MAX__ "$icu_currency" || return 1\\n                    if grep -w DBL_MAX "$icu_currency"; then return 1; fi\\n                  else\\n                    echo "ICU currency DBL_MAX absent; no replacement needed"\\n                  fi\\n                else\\n                  echo "ICU currency source absent; no replacement needed"\\n                fi\\n                echo "SECURE ICU FLOAT PATCH VERIFIED"' "$recipe" || return 1
+                sed -i '/^termux_step_post_get_source() {$/a\\                local icu_float="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/putil.cpp"\\n                test -f "$icu_float" || return 1\\n                grep -w DBL_MANT_DIG "$icu_float" || return 1\\n                sed -i "s/\\\\<DBL_MANT_DIG\\\\>/__DBL_MANT_DIG__/g" "$icu_float" || return 1\\n                grep -w __DBL_MANT_DIG__ "$icu_float" || return 1\\n                if grep -w DBL_MANT_DIG "$icu_float"; then return 1; fi\\n                local icu_header="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/unicode/utypes.h"\\n                test -f "$icu_header" || return 1\\n                grep -Fx "#define U_DATE_MAX DBL_MAX" "$icu_header" || return 1\\n                sed -i "s/^#define U_DATE_MAX DBL_MAX$/#define U_DATE_MAX __DBL_MAX__/" "$icu_header" || return 1\\n                grep -Fx "#define U_DATE_MAX __DBL_MAX__" "$icu_header" || return 1\\n                echo "SECURE ICU FLOAT PATCH VERIFIED"' "$recipe" || return 1
                 grep -F 'SECURE ICU FLOAT PATCH VERIFIED' "$recipe" || return 1
                 if [[ "$cr" == chromium ]]; then
-                  [[ "$(grep -Fxc 'termux_step_pre_configure() {' "$recipe")" == 1 ]] || return 1
-                  sed -i '/^termux_step_pre_configure() {$/a\\                local secure_float_header\\n                secure_float_header="$("$CXX" -print-resource-dir)/include/float.h" || return 1\\n                test -f "$secure_float_header" || return 1\\n                local secure_icu_file="$TERMUX_PKG_SRCDIR/third_party/icu/source/common/ucurr.cpp"\\n                test -f "$secure_icu_file" || return 1\\n                grep -F "U_DATE_MAX DBL_MAX" "$TERMUX_PKG_SRCDIR/third_party/icu/source/common/unicode/utypes.h" || return 1\\n                sed -i "1i #if defined(__ANDROID__)\\\\\\\\n#include <$secure_float_header>\\\\\\\\n#endif" "$secure_icu_file" || return 1\\n                grep -F "$secure_float_header" "$secure_icu_file" || return 1' "$recipe" || return 1
                   [[ "$(grep -Fxc 'termux_step_make() {' "$recipe")" == 1 ]] || return 1
                   sed -i '/^termux_step_make() {$/a\\                ninja -C "$TERMUX_PKG_BUILDDIR/out/Release" obj/third_party/icu/icuuc_private/ucurr.o || return 1\\n                echo "SECURE ICU PRIVATE TARGET PREFLIGHT PASS"' "$recipe" || return 1
                 fi
